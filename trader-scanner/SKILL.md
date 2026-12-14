@@ -89,6 +89,14 @@ Present its order with the rules it used. The first one is the top of a rule
 ranking, not a recommendation: say that, and that the rules are not proven.
 If nothing passes, say so and do not pick one anyway.
 
+## Daily journal
+
+`journal.py record` saves the top 10 (and top 3) at 9:45, 10:15 and 11:00,
+`journal.py review` measures them after 3:30 PM with the missed winners and a
+rule comparison, and `journal.py week` adds up the last 7 days. It sends
+nothing. Do not change a rule from a few days of results; say how many trades
+the figure comes from.
+
 ## Safety
 
 - Education and tooling, not financial advice. A PASS is a rules check, not a recommendation.
