@@ -28,6 +28,17 @@ class Rank(unittest.TestCase):
         self.assertFalse(rank.judge(HIT, series(100.5), 1.0, 1)[0])  # one share risks too much
 
 
+class Completed(unittest.TestCase):
+    def test_cuts_to_closed_bars_and_keeps_volume(self):
+        import datetime
+        from synth import BREAKOUT, DAY, rows
+        cols = list(zip(*rows(DAY, BREAKOUT)))
+        series = dict(zip(("t", "o", "h", "l", "c", "v"), (list(x) for x in cols[:6])))
+        series["t"] = [datetime.datetime.fromisoformat(t[:19]) for t in series["t"]]
+        cut = rank.completed(series, datetime.datetime(DAY.year, DAY.month, DAY.day, 9, 30))
+        self.assertEqual((len(cut["c"]), cut["v"]), (3, [1000, 1000, 1000]))
+
+
 class Gtt(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()

@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import account
 import chart as ch
 import nse
+import scan
 import upstox
 
 MIN_STOP_PCT, MAX_STOP_PCT = 0.3, 2.0
@@ -45,6 +46,12 @@ def judge(hit, s, max_over, max_loss):
                 "stop": round(stop, 2), "stop_pct": round(stop_pct, 2), "volume_x": round(volume, 2)}
 
 
+def completed(series, now):
+    """The series cut to today's bars that have closed by `now`, volume included."""
+    n = len(scan.session_bars(series, now.date(), now))
+    return {k: series[k][:n] for k in ("h", "l", "c", "v")} if n else None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Order the breakout list by fixed rules (trader-scanner).")
     ap.add_argument("--watchlist", default="trader/watchlist.json")
@@ -52,11 +59,13 @@ def main(argv=None):
     ap.add_argument("--top", type=int, default=5)
     ap.add_argument("--max-over", type=float, default=1.0)
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--now", help="replay: use only bars closed by this time, e.g. \"2026-12-14 10:15\"")
     a = ap.parse_args(argv)
     try:
         with open(a.watchlist, encoding="utf-8") as fh:
             doc = json.load(fh)
-        today = nse.now().date().isoformat()
+        now = scan.parse_now(a.now)
+        today = now.date().isoformat()
         if doc.get("mode") != "orb" or not str(doc.get("as_of", "")).startswith(today):
             raise ValueError("%s is not today's breakout list: run scan.py orb first" % a.watchlist)
         cfg = {}
@@ -68,7 +77,8 @@ def main(argv=None):
         for hit in doc.get("hits", []):
             try:
                 s = upstox.intraday(known[hit["symbol"]]["key"], 5)
-                if not s["c"]:
+                s = completed(s, now)
+                if not s:
                     raise upstox.UpstoxError("no bars")
             except (KeyError, upstox.UpstoxError):
                 failed += 1

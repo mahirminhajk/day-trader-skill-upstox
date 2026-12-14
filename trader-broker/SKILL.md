@@ -72,6 +72,18 @@ python3 "${CLAUDE_SKILL_DIR}/gtt.py" --index 1
 
 It re-runs the risk check, shows the order and sends it only when they type it.
 
+## The morning command
+
+`morning.py` does scan, rank, plan, size and risk check, then sends up to
+`max_trades_per_day` GTT orders after one typed confirmation. The user runs it
+themselves; never run it for them except with `--dry-run`.
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/morning.py" --dry-run
+python3 "${CLAUDE_SKILL_DIR}/morning.py" --saved      # the user sends what the dry run listed
+python3 "${CLAUDE_SKILL_DIR}/morning.py"
+```
+
 ## Steps: the entry
 
 1. `ticket.py show`. Only READY tickets go to the user.
