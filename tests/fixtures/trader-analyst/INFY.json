@@ -1,0 +1,166 @@
+{
+ "quarterly": {
+  "income_statement": [
+   {
+    "category": "revenue",
+    "history": [
+     {
+      "period": "Sep 2026",
+      "value": 110
+     },
+     {
+      "period": "Jun 2026",
+      "value": 100
+     },
+     {
+      "period": "Mar 2026",
+      "value": 90
+     },
+     {
+      "period": "Dec 2025",
+      "value": 80
+     }
+    ]
+   },
+   {
+    "category": "operating_profit",
+    "history": [
+     {
+      "period": "Sep 2026",
+      "value": 22
+     },
+     {
+      "period": "Jun 2026",
+      "value": 20
+     },
+     {
+      "period": "Mar 2026",
+      "value": 18
+     },
+     {
+      "period": "Dec 2025",
+      "value": 16
+     }
+    ]
+   },
+   {
+    "category": "net_profit",
+    "history": [
+     {
+      "period": "Sep 2026",
+      "value": 11
+     },
+     {
+      "period": "Jun 2026",
+      "value": 10
+     },
+     {
+      "period": "Mar 2026",
+      "value": 9
+     },
+     {
+      "period": "Dec 2025",
+      "value": 8
+     }
+    ]
+   }
+  ]
+ },
+ "yearly": {
+  "income_statement": [
+   {
+    "category": "revenue",
+    "history": [
+     {
+      "period": "Sep 2026",
+      "value": 110
+     },
+     {
+      "period": "Jun 2026",
+      "value": 100
+     },
+     {
+      "period": "Mar 2026",
+      "value": 90
+     },
+     {
+      "period": "Dec 2025",
+      "value": 80
+     }
+    ]
+   },
+   {
+    "category": "operating_profit",
+    "history": [
+     {
+      "period": "Sep 2026",
+      "value": 22
+     },
+     {
+      "period": "Jun 2026",
+      "value": 20
+     },
+     {
+      "period": "Mar 2026",
+      "value": 18
+     },
+     {
+      "period": "Dec 2025",
+      "value": 16
+     }
+    ]
+   },
+   {
+    "category": "net_profit",
+    "history": [
+     {
+      "period": "Sep 2026",
+      "value": 11
+     },
+     {
+      "period": "Jun 2026",
+      "value": 10
+     },
+     {
+      "period": "Mar 2026",
+      "value": 9
+     },
+     {
+      "period": "Dec 2025",
+      "value": 8
+     }
+    ]
+   }
+  ]
+ },
+ "ratios": [
+  {
+   "name": "P/E",
+   "company_value": "15.88",
+   "sector_value": "20.1"
+  }
+ ],
+ "holdings": [
+  {
+   "category": "promoters",
+   "history": [
+    {
+     "period": "Sep 2026",
+     "value": 13.9
+    },
+    {
+     "period": "Jun 2026",
+     "value": 13.8
+    },
+    {
+     "period": "Mar 2026",
+     "value": 14.4
+    },
+    {
+     "period": "Dec 2025",
+     "value": 14.5
+    }
+   ]
+  }
+ ]
+}

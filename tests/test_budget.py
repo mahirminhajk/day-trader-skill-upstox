@@ -9,7 +9,7 @@ from _load import load, ROOT, FIX
 
 size = load("trader-budget", "size")
 
-CFG = os.path.join(ROOT, "trader-budget", "config.example.json")
+CFG = os.path.join(ROOT, "tests", "fixtures", "config-tests.json")
 PLAN = os.path.join(FIX, "trader-budget", "plan-tsla.json")
 TARGETS = os.path.join(ROOT, "trader-budget", "targets.example.json")
 TOP5 = os.path.join(FIX, "trader-budget", "berkshire-q2-2026-top5.json")
@@ -18,17 +18,8 @@ TODAY = "2026-10-19"
 REEL_V1 = {"AAPL": 1250, "AXP": 1119, "GOOGL": 823, "KO": 708, "BAC": 600}
 PRICES = {"AAPL": 341.27, "AXP": 309.84, "GOOGL": 353.78, "KO": 90.11, "BAC": 53.96}
 # the contract's v2 config, key for key
-CONTRACT_CFG = {
-    "budget": 5000, "cash_buffer_pct": 10, "max_position_pct": 75, "max_order_usd": 4000, "min_order_usd": 5,
-    "max_loss_per_trade_usd": 50, "max_daily_loss_usd": 150, "max_trades_per_day": 3, "max_orders_per_day": 10,
-    "min_reward_risk": 1.0, "require_stop": True,
-    "no_entries_before": "09:45", "no_entries_after": "15:30", "flat_by": "15:55",
-    "fractional": False, "broker": "alpaca", "paper": True, "blocked": [],
-    "allow_options": False, "allow_margin": False, "allow_short": False, "pdt_guard": False,
-    "sec_user_agent": "Your Name you@example.com",
-}
 # v1's rules, for the weights mode tests
-V1 = {"budget": 5000, "cash_buffer_pct": 10, "max_position_pct": 25, "max_order_usd": 2000, "min_order_usd": 5,
+V1 = {"budget": 5000, "cash_buffer_pct": 10, "max_position_pct": 25, "max_order_inr": 2000, "min_order_inr": 5,
       "fractional": True, "paper": True, "blocked": []}
 
 
@@ -68,17 +59,24 @@ def run(argv):
     return code, out.getvalue(), err.getvalue()
 
 
-def prices_doc(price, quote_time="2026-10-19T14:52:13Z"):
+def prices_doc(price, quote_time="2026-10-19T05:22:13Z"):
     return {"as_of": quote_time, "source": "yahoo", "prices": {"TSLA": price},
             "detail": {"TSLA": {"prev_close": 354.72, "time": quote_time, "source": "yahoo"}}}
 
 
 class TheReel(unittest.TestCase):
-    """$5,000, 10% buffer, $50 max loss, TSLA risk 5.86 -> 8 shares, $2,913.44, max loss $46.88."""
+    """Rs 5,000, 10% buffer, Rs 50 max loss, TSLA risk 5.86 -> 8 shares, Rs 2,913.44, max loss Rs 46.88."""
 
     def test_config_example_is_the_contract(self):
-        with open(CFG) as fh:
-            self.assertEqual(json.load(fh), CONTRACT_CFG)
+        with open(os.path.join(ROOT, "trader-budget", "config.example.json")) as fh:
+            shipped = json.load(fh)
+        self.assertEqual((shipped["budget"], shipped["max_loss_per_trade_inr"], shipped["max_daily_loss_inr"],
+                          shipped["no_entries_after"], shipped["flat_by"], shipped["broker"], shipped["paper"]),
+                         (50000, 500, 1500, "14:45", "15:10", "upstox", True))
+
+    def test_charges_shrink_the_size_to_the_max_loss(self):
+        s = size.size_trade(plan(), cfg(), today=TODAY, charge_fn=lambda *a: 4.0)
+        self.assertEqual((s["qty"], s["charges"], s["max_loss"]), (7, 4.0, 45.02))
 
     def test_tsla_is_8_shares_bound_by_the_max_loss(self):
         s = size.size_trade(plan(), cfg(), today=TODAY)
@@ -101,9 +99,9 @@ class TheReel(unittest.TestCase):
             "symbol": "TSLA", "side": "buy", "qty": "8", "type": "market", "time_in_force": "day",
             "order_class": "bracket", "take_profit_limit_price": "370.04", "stop_loss_stop_price": "358.32",
             "plan": {"entry": 364.18, "stop": 358.32, "target": 370.04, "risk_per_share": 5.86,
-                     "max_loss": 46.88, "setup": "orb", "entry_time": "10:15 AM", "flat_by": "15:55"}})
-        self.assertIn("bound by your $50 max loss", why)
-        self.assertIn("$46.88", why)
+                     "max_loss": 46.88, "setup": "orb", "entry_time": "10:15 AM", "flat_by": "15:55", "charges": 0.0}})
+        self.assertIn("bound by your Rs 50 max loss", why)
+        self.assertIn("Rs 46.88", why)
 
     def test_the_fixture_orders_file_is_what_it_writes(self):
         with open(os.path.join(FIX, "trader-risk", "orders-tsla.json")) as fh:
@@ -123,15 +121,15 @@ class TheReel(unittest.TestCase):
             code, text, _ = run(["--plan", PLAN, "--config", CFG, "--portfolio", os.path.join(d, "none"),
                                  "--now", NOW, "--write", out])
             self.assertEqual(code, 0)
-            self.assertIn("Size: 8 shares of TSLA = $2,913.44 at 364.18", text)
-            self.assertIn("8 x 5.86 = $46.88", text)
+            self.assertIn("Size: 8 shares of TSLA = Rs 2,913.44 at 364.18", text)
+            self.assertIn("8 x 5.86 = Rs 46.88", text)
             self.assertIn("<- binds", text)
             self.assertIn("not financial advice", text)
             with open(out) as fh:
                 doc = json.load(fh)
             self.assertEqual(doc["status"], "proposed")
             self.assertIs(doc["paper"], True)
-            self.assertEqual(doc["created_at"], "2026-10-19T14:15:00Z")
+            self.assertEqual(doc["created_at"], "2026-10-19T04:45:00Z")
             self.assertEqual(len(doc["orders"]), 1)
             self.assertEqual(doc["orders"][0]["plan"]["max_loss"], 46.88)
 
@@ -148,7 +146,7 @@ class PlanRules(unittest.TestCase):
     def test_zero_shares_is_a_plain_refusal(self):
         s = size.size_trade(plan(stop=300.0), cfg(), today=TODAY)
         self.assertEqual(s["qty"], 0)
-        self.assertIn("more than your $50 max loss per trade", s["refusal"])
+        self.assertIn("more than your Rs 50 max loss per trade", s["refusal"])
         self.assertIsNone(size.bracket_order(s))
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "plan.json")
@@ -162,12 +160,12 @@ class PlanRules(unittest.TestCase):
             self.assertFalse(os.path.exists(out))
 
     def test_each_limit_can_bind(self):
-        self.assertEqual(size.size_trade(plan(), cfg(max_order_usd=1000), today=TODAY)["bound_by"], "max order")
+        self.assertEqual(size.size_trade(plan(), cfg(max_order_inr=1000), today=TODAY)["bound_by"], "max order")
         s = size.size_trade(plan(), cfg(max_position_pct=20), today=TODAY)
         self.assertEqual((s["qty"], s["bound_by"]), (2, "position cap"))
         s = size.size_trade(plan(), cfg(), cash=1200, today=TODAY)
         self.assertEqual((s["qty"], s["bound_by"], s["cash_available"]), (1, "cash", 700))
-        s = size.size_trade(plan(), cfg(max_loss_per_trade_usd=100), today=TODAY)
+        s = size.size_trade(plan(), cfg(max_loss_per_trade_inr=100), today=TODAY)
         self.assertEqual((s["qty"], s["bound_by"]), (10, "position cap"))
 
     def test_a_fresh_higher_price_means_a_bigger_risk(self):
@@ -225,9 +223,9 @@ class PlanRules(unittest.TestCase):
 
     def test_under_the_minimum_order(self):
         cheap = plan(symbol="ABC", entry=4.0, stop=3.0, target=5.0)
-        s = size.size_trade(cheap, cfg(max_loss_per_trade_usd=1), today=TODAY)
+        s = size.size_trade(cheap, cfg(max_loss_per_trade_inr=1), today=TODAY)
         self.assertEqual(s["qty"], 1)
-        self.assertIn("under your $5 minimum order", s["refusal"])
+        self.assertIn("under your Rs 5 minimum order", s["refusal"])
         self.assertIsNone(size.bracket_order(s))
 
     def test_missing_plan_and_weights_only_flags(self):
@@ -243,7 +241,7 @@ class PlanRules(unittest.TestCase):
 
 
 class WeightsMode(unittest.TestCase):
-    """v1's split, kept behind --weights / --targets: $5,000, 10% cash, 25% cap."""
+    """v1's split, kept behind --weights / --targets: Rs 5,000, 10% cash, 25% cap."""
 
     def check_reel(self, r):
         self.assertEqual(dollars(r), REEL_V1)
@@ -297,7 +295,7 @@ class WeightsMode(unittest.TestCase):
 
     def test_cap_redistributes_until_nobody_is_over(self):
         w = size.parse_weights({"A": 60, "B": 30, "C": 10})
-        r = size.size(w, {"budget": 1000, "cash_buffer_pct": 0, "max_position_pct": 40, "min_order_usd": 1})
+        r = size.size(w, {"budget": 1000, "cash_buffer_pct": 0, "max_position_pct": 40, "min_order_inr": 1})
         self.assertEqual(dollars(r), {"A": 400, "B": 400, "C": 200})
         self.assertEqual(sorted(p["ticker"] for p in r["positions"] if p["capped"]), ["A", "B"])
 
@@ -310,7 +308,7 @@ class WeightsMode(unittest.TestCase):
 
     def test_slices_under_the_minimum_are_dropped_and_shared_out(self):
         w = size.parse_weights({"A": 90, "B": 7, "C": 3})
-        r = size.size(w, {"budget": 100, "cash_buffer_pct": 10, "max_position_pct": 100, "min_order_usd": 5})
+        r = size.size(w, {"budget": 100, "cash_buffer_pct": 10, "max_position_pct": 100, "min_order_inr": 5})
         self.assertNotIn("C", dollars(r))
         self.assertEqual(sum(dollars(r).values()), 90)
         self.assertTrue(all(v >= 5 for v in dollars(r).values()))

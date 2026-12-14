@@ -1,0 +1,76 @@
+{
+ "NSE_EQ|CASH": [
+  {
+   "time_stamp": 1796927400000,
+   "buy_amount": 100,
+   "sell_amount": 90,
+   "total_long_contracts": 0,
+   "total_short_contracts": 0
+  },
+  {
+   "time_stamp": 1796841000000,
+   "buy_amount": 100,
+   "sell_amount": 90,
+   "total_long_contracts": 0,
+   "total_short_contracts": 0
+  },
+  {
+   "time_stamp": 1796754600000,
+   "buy_amount": 100,
+   "sell_amount": 90,
+   "total_long_contracts": 0,
+   "total_short_contracts": 0
+  },
+  {
+   "time_stamp": 1796668200000,
+   "buy_amount": 100,
+   "sell_amount": 90,
+   "total_long_contracts": 0,
+   "total_short_contracts": 0
+  },
+  {
+   "time_stamp": 1796581800000,
+   "buy_amount": 100,
+   "sell_amount": 90,
+   "total_long_contracts": 0,
+   "total_short_contracts": 0
+  }
+ ],
+ "NSE_FO|INDEX_FUTURES": [
+  {
+   "time_stamp": 1796927400000,
+   "buy_amount": 0,
+   "sell_amount": 0,
+   "total_long_contracts": 25,
+   "total_short_contracts": 75
+  },
+  {
+   "time_stamp": 1796841000000,
+   "buy_amount": 0,
+   "sell_amount": 0,
+   "total_long_contracts": 25,
+   "total_short_contracts": 75
+  },
+  {
+   "time_stamp": 1796754600000,
+   "buy_amount": 0,
+   "sell_amount": 0,
+   "total_long_contracts": 25,
+   "total_short_contracts": 75
+  },
+  {
+   "time_stamp": 1796668200000,
+   "buy_amount": 0,
+   "sell_amount": 0,
+   "total_long_contracts": 25,
+   "total_short_contracts": 75
+  },
+  {
+   "time_stamp": 1796581800000,
+   "buy_amount": 0,
+   "sell_amount": 0,
+   "total_long_contracts": 25,
+   "total_short_contracts": 75
+  }
+ ]
+}

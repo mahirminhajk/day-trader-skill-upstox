@@ -1,13 +1,13 @@
 {
   "mcpServers": {
-    "alpaca": {
-      "command": "uvx",
-      "args": ["alpaca-mcp-server"],
+    "upstox": {
+      "command": "node",
+      "args": [
+        "--env-file=/path/to/upstock-mcp-server/.env",
+        "/path/to/upstock-mcp-server/dist/index.js"
+      ],
       "env": {
-        "ALPACA_API_KEY": "YOUR_PAPER_API_KEY_TYPED_HERE_NEVER_IN_CHAT",
-        "ALPACA_SECRET_KEY": "YOUR_PAPER_SECRET_KEY_TYPED_HERE_NEVER_IN_CHAT",
-        "ALPACA_PAPER_TRADE": "true",
-        "ALPACA_TOOLSETS": "account,trading,stock-data"
+        "UPSTOX_MODE": "sandbox"
       }
     }
   }

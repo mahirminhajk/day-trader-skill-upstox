@@ -11,17 +11,19 @@ from _load import load, ROOT, FIX
 ticket = load("trader-broker", "ticket")
 check = load("trader-risk", "check")
 
-CFG_PATH = os.path.join(ROOT, "trader-budget", "config.example.json")
+CFG_PATH = os.path.join(ROOT, "tests", "fixtures", "config-tests.json")
 ORDERS_PATH = os.path.join(FIX, "trader-risk", "orders-tsla.json")
 PLAN_PATH = os.path.join(FIX, "trader-budget", "plan-tsla.json")
 NOW = "2026-10-19 10:15"
 TODAY = "2026-10-19"
 AAPL = {"symbol": "AAPL", "side": "buy", "notional": "1250", "type": "market", "time_in_force": "day"}
 BATCH = ["AAPL", "AXP", "GOOGL", "KO", "BAC"]
-TSLA_CALL = {"symbol": "TSLA", "side": "buy", "qty": "8", "type": "market", "time_in_force": "day",
-             "order_class": "bracket", "take_profit_limit_price": "370.04", "stop_loss_stop_price": "358.32"}
+KEY = "NSE_EQ|INE000000001"
+ticket.instrument_key = lambda sym: KEY
+TSLA_ORDER = {"symbol": "TSLA", "side": "buy", "qty": "8", "type": "market", "time_in_force": "day",
+              "order_class": "bracket", "take_profit_limit_price": "370.04", "stop_loss_stop_price": "358.32"}
 TSLA_PLAIN = ("BUY 8 TSLA, market, good for today / stop-loss 358.32 / take-profit 370.04 / max loss about "
-              "$46.88 if the stop fills at 358.32 (it can fill worse in a fast market)")
+              "Rs 46.88 if the stop fills at 358.32 (it can fill worse in a fast market)")
 
 
 def tsla(**over):
@@ -43,7 +45,7 @@ class ExplicitYes(unittest.TestCase):
         return ticket.parse_yes(reply, order, batch)[0]
 
     def test_plain_yes_counts(self):
-        for r in ("yes", "Yes.", "YES", "y", "yes place it", "Yes, buy it", "yes AAPL", "yes $1,250 of AAPL",
+        for r in ("yes", "Yes.", "YES", "y", "yes place it", "Yes, buy it", "yes AAPL", "yes Rs 1,250 of AAPL",
                   "yes 1250"):
             self.assertTrue(self.yes(r), r)
 
@@ -68,39 +70,54 @@ class ExplicitYes(unittest.TestCase):
 
 
 class TicketShape(unittest.TestCase):
-    def test_tool_input_is_the_alpaca_call(self):
-        o = dict(AAPL, why="from a list")
-        self.assertEqual(ticket.tool_input(o), AAPL)
-        self.assertEqual(ticket.tool_input({"symbol": "KO", "side": "buy", "qty": 3, "type": "limit",
-                                            "limit_price": 89.5, "time_in_force": "day"}),
-                         {"symbol": "KO", "side": "buy", "qty": "3", "type": "limit", "limit_price": "89.5",
-                          "time_in_force": "day"})
+    def test_the_fingerprint_is_the_exact_order(self):
+        self.assertEqual(ticket.fingerprint(tsla()), ticket.fingerprint(TSLA_ORDER))
+        self.assertNotEqual(ticket.fingerprint(tsla()), ticket.fingerprint(tsla(qty="9")))
 
     def test_the_bracket_call_leaves_out_why_and_plan(self):
-        self.assertEqual(ticket.tool_input(tsla()), TSLA_CALL)
-        self.assertEqual(ticket.fingerprint(tsla()), ticket.fingerprint(TSLA_CALL))
+        self.assertEqual(ticket.fingerprint(tsla()), ticket.fingerprint(TSLA_ORDER))
+
+    def test_paper_bracket_is_an_entry_and_a_stop_order(self):
+        entry, stop = ticket.calls(tsla(), True)
+        self.assertEqual([c["tool"] for c in (entry, stop)], ["mcp__upstox__place_order"] * 2)
+        e, t = entry["input"], stop["input"]
+        self.assertEqual((e["instrument_token"], e["transaction_type"], e["quantity"], e["order_type"], e["product"]),
+                         (KEY, "BUY", 8, "MARKET", "I"))
+        self.assertEqual((t["transaction_type"], t["order_type"], t["trigger_price"], t["quantity"]),
+                         ("SELL", "SL-M", 358.32, 8))
+        for c in (e, t):
+            self.assertNotIn("confirm", c)
+            self.assertNotIn("why", c)
+
+    def test_live_bracket_is_one_gtt(self):
+        (c,) = ticket.calls(tsla(), False)
+        self.assertEqual(c["tool"], "mcp__upstox__place_gtt_order")
+        self.assertEqual([(r["strategy"], r["trigger_price"]) for r in c["input"]["rules"]],
+                         [("ENTRY", 364.18), ("TARGET", 370.04), ("STOPLOSS", 358.32)])
+        self.assertNotIn("confirm", c["input"])
+
+    def test_rupee_amounts_are_not_orderable(self):
+        with self.assertRaises(ticket.TicketError):
+            ticket.calls(AAPL, True)
 
     def test_plain_english(self):
-        self.assertEqual(ticket.plain(AAPL), "BUY $1,250 of AAPL, market order, good for today")
+        self.assertEqual(ticket.plain(AAPL), "BUY Rs 1,250 of AAPL, market order, good for today")
         self.assertEqual(ticket.plain({"symbol": "KO", "side": "sell", "qty": "1", "type": "limit",
                                        "limit_price": "95", "time_in_force": "gtc"}),
-                         "SELL 1 share of KO, limit order at $95, good until canceled")
+                         "SELL 1 share of KO, limit order at Rs 95, good until canceled")
         self.assertEqual(ticket.plain(tsla()), TSLA_PLAIN)
         lim = tsla(type="limit", limit_price="364.00")
         self.assertEqual(ticket.plain(lim).split(" / ")[0], "BUY 8 TSLA, limit 364.00, good for today")
         self.assertEqual(ticket.max_loss(lim), (45.44, 358.32))
-        no_plan = dict(TSLA_CALL)
+        no_plan = dict(TSLA_ORDER)
         self.assertEqual(ticket.max_loss(no_plan), (None, 358.32))
 
 
 class DesktopConfig(unittest.TestCase):
-    def test_example_is_paper_with_placeholder_keys(self):
+    def test_example_is_sandbox_with_no_keys_in_it(self):
         with open(os.path.join(ROOT, "trader-broker", "claude_desktop_config.example.json")) as fh:
-            server = json.load(fh)["mcpServers"]["alpaca"]
-        self.assertEqual((server["command"], server["args"]), ("uvx", ["alpaca-mcp-server"]))
-        self.assertEqual(server["env"]["ALPACA_PAPER_TRADE"], "true")
-        for k in ("ALPACA_API_KEY", "ALPACA_SECRET_KEY"):
-            self.assertIn("NEVER_IN_CHAT", server["env"][k])
+            server = json.load(fh)["mcpServers"]["upstox"]
+        self.assertEqual((server["command"], server["env"]), ("node", {"UPSTOX_MODE": "sandbox"}))
 
 
 class Flow(unittest.TestCase):
@@ -144,12 +161,12 @@ class Flow(unittest.TestCase):
         self.assertEqual(self.run_risk(), 0)
         code, text, _ = run(self.args("show", "--index", "1"))
         self.assertEqual(code, 0)
-        self.assertIn("ORDER 1 of 1, PAPER account, Alpaca", text)
+        self.assertIn("ORDER 1 of 1, PAPER (sandbox) account, Upstox", text)
         for part in TSLA_PLAIN.split(" / "):
             self.assertIn("  " + part + "\n", text)
         self.assertIn("READY: trader-risk PASS", text)
-        self.assertIn('"order_class": "bracket"', text)
-        self.assertIn('"stop_loss_stop_price": "358.32"', text)
+        self.assertIn("mcp__upstox__place_order", text)
+        self.assertIn('"trigger_price": 358.32', text)
         self.assertNotIn('"plan"', text)
         self.assertNotIn('"why"', text)
         self.assertIn("Allow once", text)
@@ -161,8 +178,8 @@ class Flow(unittest.TestCase):
 
         code, text, _ = run(self.args("approve", "--index", "1", "--reply", "yes"))
         self.assertEqual(code, 0)
-        self.assertIn("place_stock_order", text)
-        self.assertEqual(json.loads(text[text.index("{"):text.rindex("}") + 1]), TSLA_CALL)
+        self.assertIn("mcp__upstox__place_order", text)
+        self.assertIn("mode must be sandbox", text)
         code, _, err = run(self.args("approve", "--index", "1", "--reply", "yes"))
         self.assertEqual(code, 1)
         self.assertIn("APPROVED", err)
@@ -175,7 +192,7 @@ class Flow(unittest.TestCase):
         self.assertEqual([r["status"] for r in st["orders"]], ["approved", "placed", "filled"])
         appr, plc = st["orders"][0], st["orders"][1]
         self.assertEqual((appr["reply"], appr["kind"], appr["max_loss"], appr["date"]), ("yes", "entry", 46.88, TODAY))
-        self.assertEqual(appr["at"], "2026-10-19T10:15:00-04:00")
+        self.assertEqual(appr["at"], "2026-10-19T10:15:00+05:30")
         self.assertEqual((plc["broker_order_id"], plc["max_loss"], plc["kind"]), ("abc123", 46.88, "entry"))
         with open(self.pf) as fh:
             pf = json.load(fh)
@@ -186,9 +203,9 @@ class Flow(unittest.TestCase):
         self.assertIn("DONE: placed", text)
         code, text, _ = run(["log", "--state", self.state, "--now", NOW])
         self.assertIn("1 placed today", text)
-        self.assertIn("max loss $46.88", text)
+        self.assertIn("max loss Rs 46.88", text)
 
-        # trader-risk now counts it: a second TSLA buy today is a duplicate, and $46.88 is used
+        # trader-risk now counts it: a second TSLA buy today is a duplicate, and Rs 46.88 is used
         res = check.check([tsla()], {"budget": 5000}, state=st, now=check.parse_now("2026-10-19 10:30"))
         self.assertIn("already placed today", " ".join(res["results"][0]["reasons"]))
         self.assertEqual((res["today"]["entries_placed"], res["today"]["loss_at_risk"]), (1, 46.88))
@@ -202,13 +219,14 @@ class Flow(unittest.TestCase):
         code, text, _ = run(["flatten", "--symbol", "TSLA", "--orders", self.orders, "--portfolio", self.pf,
                              "--plan", PLAN_PATH, "--config", self.cfg, "--now", late])
         self.assertEqual(code, 0)
-        self.assertIn("SELL 8 shares of TSLA, market order, good for today (flat by 15:55 New York)", text)
+        self.assertIn("SELL 8 shares of TSLA, market order, good for today (flat by 15:55 India)", text)
         self.assertIn("replaced 1 earlier proposal", text)
-        self.assertIn("cancel_order_by_id", text)
+        self.assertIn("cancel_order", text)
         with open(self.orders) as fh:
             doc = json.load(fh)
-        self.assertEqual(ticket.tool_input(doc["orders"][0]),
-                         {"symbol": "TSLA", "side": "sell", "qty": "8", "type": "market", "time_in_force": "day"})
+        (c,) = ticket.calls(doc["orders"][0], True)
+        self.assertEqual((c["input"]["transaction_type"], c["input"]["quantity"], c["input"]["product"]),
+                         ("SELL", 8, "I"))
         self.assertEqual(self.run_risk(now=late), 0)       # after the 15:30 entry cutoff: an exit still passes
         with open(self.risk) as fh:
             self.assertEqual(json.load(fh)["results"][0]["kind"], "exit")
@@ -222,7 +240,6 @@ class Flow(unittest.TestCase):
         with open(self.pf) as fh:
             pf = json.load(fh)
         self.assertEqual((pf["cash"], pf["positions"]), (5015.2, []))
-        self.assertEqual(check.day_trades(self.state_doc(), TODAY), (1, ["2026-10-19 TSLA"]))
         code, _, err = run(["flatten", "--symbol", "TSLA", "--orders", self.orders, "--portfolio", self.pf,
                             "--now", late])
         self.assertEqual(code, 1)
@@ -232,7 +249,7 @@ class Flow(unittest.TestCase):
         code, text, _ = run(["flatten", "--symbol", "tsla", "--qty", "8", "--orders", self.orders,
                              "--portfolio", self.none, "--plan", self.none, "--config", self.cfg, "--now", NOW])
         self.assertEqual(code, 0)
-        self.assertNotIn("Check it against get_open_position", text)
+        self.assertNotIn("Check it against get_positions", text)
         self.assertEqual(run(["flatten", "--symbol", "TSLA", "--qty", "0", "--orders", self.orders])[0], 1)
 
     def test_an_edited_order_is_not_ready(self):
@@ -267,18 +284,6 @@ class Flow(unittest.TestCase):
         self.assertEqual(code, 0)
         code, text, _ = run(self.args("show", "--index", "1"))
         self.assertIn("DONE: declined", text)
-
-    def test_ibkr_tickets_send_the_final_yes_to_ibkr(self):
-        with open(self.cfg) as fh:
-            c = json.load(fh)
-        c["broker"] = "ibkr"
-        with open(self.cfg, "w") as fh:
-            json.dump(c, fh)
-        self.run_risk()
-        code, text, _ = run(self.args("show", "--index", "1"))
-        self.assertIn("Interactive Brokers", text)
-        self.assertIn("after you approve it there", text)
-        self.assertNotIn("place_stock_order", text)
 
     def test_fill_sell_relieves_the_oldest_lot(self):
         pf = {"cash": 0, "positions": [{"ticker": "KO", "shares": 3, "lots": [
