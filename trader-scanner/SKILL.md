@@ -97,6 +97,10 @@ rule comparison, and `journal.py week` adds up the last 7 days. It sends
 nothing. Do not change a rule from a few days of results; say how many trades
 the figure comes from.
 
+`backtest.py --days 30` replays the same rules on past sessions and writes
+journal/backtest-DATE/report.md. Report net after charges, not only R, and say
+that past results do not show what comes next.
+
 ## Safety
 
 - Education and tooling, not financial advice. A PASS is a rules check, not a recommendation.
