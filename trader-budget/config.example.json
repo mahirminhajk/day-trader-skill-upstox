@@ -1,5 +1,5 @@
 {
-  "budget": 50000,
+  "budget": "upstox",
   "cash_buffer_pct": 10,
   "max_position_pct": 75,
   "max_order_inr": 40000,
@@ -19,5 +19,7 @@
   "blocked": [],
   "allow_options": false,
   "allow_margin": false,
-  "allow_short": false
+  "allow_short": false,
+  "max_loss_per_trade_pct": 1,
+  "max_daily_loss_pct": 3
 }

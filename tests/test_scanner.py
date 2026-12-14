@@ -58,6 +58,14 @@ class Orb(unittest.TestCase):
         self.assertEqual([(h["symbol"], h["at"], h["or_high"]) for h in hits], [("HIT", "9:40 AM", 102)])
         self.assertEqual(counts["scanned"], 2)
 
+    def test_still_above_drops_failed_breakouts_and_sorts_by_stretch(self):
+        data = {"FAR": five_min(RANGE + [(106, 101, 105)]), "NEAR": five_min(RANGE + [(103, 101, 102.5)]),
+                "FELL": five_min(RANGE + [(104, 101, 103), (103, 100, 101)])}
+        data["FAR"] = five_min(RANGE + [(106, 101, 105), (106, 104, 105)])
+        data["NEAR"] = five_min(RANGE + [(103, 101, 102.5), (103, 102, 102.5)])
+        hits, _ = scan.scan_orb(data, ["FAR", "NEAR", "FELL"], DAY, DT(2026, 12, 11, 9, 40), 15)
+        self.assertEqual([h["symbol"] for h in scan.still_above(hits)], ["NEAR", "FAR"])
+
     def test_a_missing_bar_is_unusable(self):
         s = five_min(RANGE + [(103, 101, 103), (104, 102, 103)])
         for k in s:

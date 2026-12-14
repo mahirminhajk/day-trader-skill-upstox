@@ -37,3 +37,17 @@ def circuit(sym):
     if not lo or not hi:
         raise upstox.UpstoxError("Upstox sent no circuit limits for %s" % sym)
     return float(lo), float(hi)
+
+
+def margins(wanted):
+    """[(symbol, qty)] -> [rupees of your own money Upstox blocks for an intraday buy]."""
+    body = [{"instrument_key": _info(s)["key"], "quantity": int(q), "transaction_type": "BUY", "product": PRODUCT}
+            for s, q in wanted]
+    data = upstox.margin_needed(body)
+    try:
+        out = [float(m["total_margin"]) for m in data["margins"]]
+    except (TypeError, KeyError, ValueError):
+        raise upstox.UpstoxError("Upstox sent no margin")
+    if len(out) != len(body):
+        raise upstox.UpstoxError("Upstox sent no margin")
+    return out

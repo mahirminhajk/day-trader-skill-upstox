@@ -67,7 +67,9 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "trader-common"))
 import chart as ch
+import account as funds
 import charges
+import upstox
 import nse
 
 DEFAULTS = {
@@ -75,7 +77,7 @@ DEFAULTS = {
     "min_order_inr": 500, "max_loss_per_trade_inr": 500, "max_daily_loss_inr": 1500, "max_trades_per_day": 3,
     "max_orders_per_day": 10, "min_reward_risk": 1.0, "require_stop": True,
     "no_entries_before": "09:30", "no_entries_after": "14:45", "flat_by": "15:10",
-    "paper": True, "blocked": [], "allow_options": False, "allow_margin": False, "allow_short": False,
+    "paper": True, "blocked": [], "allow_options": False, "allow_margin": False, "max_leverage": 2, "allow_short": False,
 }
 ORDER_FIELDS = ("symbol", "side", "qty", "notional", "type", "time_in_force", "limit_price",
                  "stop_price", "trail_price", "trail_percent", "extended_hours", "client_order_id",
@@ -447,20 +449,25 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None, now=
                 later.append("size: %s is over your %s max order"
                              % (money(value), money(c["max_order_inr"])))
 
-        # account effects, simulated in order
+        # account effects, simulated in order. Margin only for intraday buys, capped by config and Upstox
+        lev = 1.0
+        if c.get("allow_margin") and (bracket or o.get("product") == "I"):
+            share = _f(((market or {}).get(sym) or {}).get("leverage")) or 1.0
+            lev = max(1.0, min(share, float(c.get("max_leverage") or 1)))
         cash = acct["cash"]
         total = cash + sum(acct["values"].values())
         buffer_amt = total * float(c.get("cash_buffer_pct") or 0) / 100.0
         if value is not None and side == "buy" and kind == "entry":
-            after_cash = cash - value
-            if after_cash < -CENT and not c.get("allow_margin"):
-                later.append("cash: needs %s but only %s cash; that would be margin (borrowed money)"
-                             % (money(value), money(cash)))
+            after_cash = cash - value / lev
+            if after_cash < -CENT:
+                later.append("cash: needs %s but only %s cash%s" % (
+                    money(value / lev), money(cash),
+                    " at %sx margin" % _num(lev) if lev > 1 else "; that would be margin (borrowed money)"))
             elif after_cash < buffer_amt - CENT:
                 later.append("cash: leaves %s cash, under your %s%% buffer of %s"
                              % (money(max(after_cash, 0)), _pct(c["cash_buffer_pct"]), money(buffer_amt)))
             pos_after = held_value + value
-            limit = total * float(c.get("max_position_pct") or 100) / 100.0
+            limit = total * float(c.get("max_position_pct") or 100) / 100.0 * lev
             if total > 0 and pos_after > limit + CENT:
                 later.append("position: %s would be %s, %.1f%% of the %s account, over your %s%% cap"
                              % (sym, money(pos_after), 100.0 * pos_after / total, money(total),
@@ -588,7 +595,7 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None, now=
                 batch_loss += max_loss or 0.0
             if side == "buy":
                 if value is not None:
-                    acct["cash"] -= value
+                    acct["cash"] -= value / lev
                     acct["values"][sym] = acct["values"].get(sym, 0.0) + value
                 if q is not None:
                     acct["shares"][sym] = held + q
@@ -677,6 +684,11 @@ def lookup_market(orders):
         try:
             lo, hi = charges.circuit(sym)
             out[sym] = {"lower": lo, "upper": hi}
+            if entry:
+                try:
+                    out[sym]["leverage"] = entry / charges.margins([(sym, 1)])[0]
+                except (upstox.UpstoxError, ZeroDivisionError):
+                    pass  # no margin figure: checked as if there were none
             if qty and entry and stop:
                 out[sym]["charges"] = charges.round_trip(sym, qty, entry, stop)
         except Exception as e:  # an unchecked order must not pass
@@ -731,6 +743,12 @@ def main(argv=None):
             raise RiskError("no orders in %s" % a.orders)
         cfg = read_json(a.config, "config", required=False) or {}
         portfolio = read_json(a.portfolio, "portfolio", required=False)
+        try:
+            cfg, live = funds.resolve(cfg)
+        except (upstox.UpstoxError, ValueError) as e:
+            raise RiskError(str(e))
+        if live and portfolio is not None:
+            portfolio = dict(portfolio, cash=cfg["budget"])  # the real balance beats the recorded figure
         pdoc = read_json(a.prices, "prices", required=False) or {}
         prices, times = load_prices(pdoc)
         state = read_json(a.state, "broker state", required=False)

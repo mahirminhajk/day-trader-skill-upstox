@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout, redirect_stderr
@@ -72,7 +73,32 @@ class TheReel(unittest.TestCase):
             shipped = json.load(fh)
         self.assertEqual((shipped["budget"], shipped["max_loss_per_trade_inr"], shipped["max_daily_loss_inr"],
                           shipped["no_entries_after"], shipped["flat_by"], shipped["broker"], shipped["paper"]),
-                         (50000, 500, 1500, "14:45", "15:10", "upstox", True))
+                         ("upstox", 500, 1500, "14:45", "15:10", "upstox", True))
+
+    def test_budget_from_the_balance_and_percent_limits(self):
+        account = sys.modules["account"]
+        real = account.balance
+        account.balance = lambda: 20000.0
+        self.addCleanup(setattr, account, "balance", real)
+        c, live = account.resolve({"budget": "upstox", "max_loss_per_trade_pct": 1, "max_daily_loss_pct": 3})
+        self.assertEqual((c["budget"], c["max_loss_per_trade_inr"], c["max_daily_loss_inr"], live),
+                         (20000.0, 200.0, 600.0, True))
+        c, live = account.resolve({"budget": "upstox", "max_loss_per_trade_pct": 2}, 5000)
+        self.assertEqual((c["max_loss_per_trade_inr"], live), (100.0, False))
+        with self.assertRaises(ValueError):
+            account.resolve({"budget": 5000, "max_daily_loss_pct": 0})
+
+    def test_margin_is_opt_in_and_capped(self):
+        def qty(leverage, **over):
+            c = cfg(max_loss_per_trade_inr=100000, max_order_inr=100000, **over)
+            return size.size_trade(plan(), c, today=TODAY, leverage=leverage)["qty"]
+        base = qty(5.0)
+        self.assertEqual(base, qty(1.0))
+        self.assertEqual(qty(5.0, allow_margin=True), qty(2.0, allow_margin=True, max_leverage=5))
+        self.assertGreater(qty(5.0, allow_margin=True), base)
+        self.assertEqual(qty(1.0, allow_margin=True), base)
+        # the loss limit still decides: margin does not raise it
+        self.assertEqual(size.size_trade(plan(), cfg(allow_margin=True), today=TODAY, leverage=5.0)["qty"], 8)
 
     def test_charges_shrink_the_size_to_the_max_loss(self):
         s = size.size_trade(plan(), cfg(), today=TODAY, charge_fn=lambda *a: 4.0)

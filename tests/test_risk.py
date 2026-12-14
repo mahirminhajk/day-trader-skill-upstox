@@ -243,6 +243,14 @@ class DayTradeChecks(unittest.TestCase):
         with self.assertRaises(check.RiskError):
             self.one(tsla(), no_entries_before="9.45am")
 
+    def test_margin_covers_cash_only_up_to_the_cap(self):
+        market = {"TSLA": {"charges": 0, "leverage": 5.0}}
+        big = dict(max_order_inr=100000, budget=2000, max_position_pct=100, cash_buffer_pct=0)
+        run = lambda **over: check.check([tsla()], cfg(**dict(big, **over)), now=at(NOW), market=market)
+        self.assertIn("cash:", reasons(run()))
+        self.assertEqual(verdicts(run(allow_margin=True)), ["PASS"])
+        self.assertIn("at 1.2x margin", reasons(run(allow_margin=True, max_leverage=1.2)))
+
     def test_charges_count_toward_the_max_loss(self):
         market = {"TSLA": {"charges": 4.0, "lower": 300.0, "upper": 400.0}}
         r = check.check([tsla()], cfg(), now=at(NOW), market=market)["results"][0]

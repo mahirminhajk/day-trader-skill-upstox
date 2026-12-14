@@ -35,7 +35,11 @@ day is refused.
 If `trader/config.json` does not exist, copy `config.example.json` there and
 ask the user for each value:
 
-- **budget**: rupees they can afford to lose (example 50000).
+- **budget**: `"upstox"` reads the cash available to trade in the Upstox
+  account on every run, or give a fixed rupee number.
+- **max_loss_per_trade_pct** / **max_daily_loss_pct**: the loss limits as a
+  percentage of the budget (example 1 and 3). When set, they replace the
+  `_inr` values below.
 - **cash_buffer_pct**: how much stays in cash (10).
 - **max_loss_per_trade_inr**: most one trade may lose, charges included (500).
 - **max_position_pct**, **max_order_inr**, **min_order_inr**: 75, 40000, 500.
@@ -60,7 +64,19 @@ Then the charges for buying at the entry and selling at the stop (brokerage,
 STT, exchange fees, GST, stamp duty, from Upstox) are added, and shares come
 off until loss plus charges fits the max loss. If Upstox cannot be reached
 the report says charges are not included; trader-risk will then block.
-No intraday margin is used: the size never exceeds your cash.
+Margin is off unless `allow_margin` is true. Then the cash and position
+limits are multiplied by `max_leverage` (default 2), never more than Upstox
+gives that share; the loss limits do not change. A gap past the stop loses
+on the whole position, so tell the user when a size uses margin. The report
+shows what Upstox would block for the position. To check shares before
+choosing:
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/margin.py" BSE MANKIND
+```
+
+Say plainly that leverage does not shrink a loss: it applies to the full
+position value.
 
 It refuses, and writes no order, when the size is zero, the order is under
 the minimum, reward:risk is under the minimum, the stop or target is on the

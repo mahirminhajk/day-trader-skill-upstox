@@ -24,6 +24,10 @@ python3 "${CLAUDE_SKILL_DIR}/check.py" --no-write --json
 python3 "${CLAUDE_SKILL_DIR}/check.py" --now "2026-10-19 10:15"  # India time
 ```
 
+Loss limits may be percentages (`max_loss_per_trade_pct`,
+`max_daily_loss_pct`) of the budget, and `"budget": "upstox"` uses the live
+cash balance instead of the figure in `trader/portfolio.json`.
+
 It needs an Upstox token (holidays, charges, circuit limits). Without one,
 buys are blocked.
 

@@ -61,15 +61,25 @@ so it may not fill. GTT and positions do not exist in the sandbox, and sandbox
 orders never fill. **The live GTT path has not been tried with a real order.**
 Try it first with 1 share while watching the Upstox app.
 
+## Live GTT: the user sends it
+
+For a real order, never call the order tools yourself. After the risk check,
+tell the user to run this in their own terminal:
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/gtt.py" --index 1
+```
+
+It re-runs the risk check, shows the order and sends it only when they type it.
+
 ## Steps: the entry
 
 1. `ticket.py show`. Only READY tickets go to the user.
 2. Show ONE ticket and ask "Place this order? Reply yes or no."
 3. `ticket.py approve --index N --reply "<their words>"`. If it prints "Not
    recorded", ask again. Never turn a reply into a yes yourself.
-4. Call exactly the calls it printed, in order. Never set `confirm=true`
-   first. In live mode the server returns a preview: show it, and repeat the
-   call with `confirm=true` only if it matches the approved ticket.
+4. In sandbox, call exactly the calls it printed, in order. In live mode do
+   not call them: the user sends the order with `gtt.py` (above).
 5. If the stop-loss call fails after the entry went through, tell the user at
    once: the position would have no stop.
 6. `ticket.py result --index N --status placed|denied|failed` (with

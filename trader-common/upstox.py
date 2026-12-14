@@ -117,6 +117,21 @@ def get(path, params=None):
             raise UpstoxError("could not reach Upstox: %s" % getattr(e, "reason", e))
 
 
+def margin_needed(instruments):
+    """Upstox's margin calculator: a POST that only calculates, nothing is ordered.
+    instruments = [{"instrument_key", "quantity", "transaction_type", "product"}]."""
+    headers = {"Accept": "application/json", "Content-Type": "application/json", "User-Agent": UA,
+               "Authorization": "Bearer " + token()}
+    req = urllib.request.Request(API + "/v2/charges/margin", json.dumps({"instruments": instruments}).encode("utf-8"),
+                                 headers)
+    _throttle()
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return json.loads(r.read().decode("utf-8"))["data"]
+    except (OSError, ValueError, KeyError) as e:
+        raise UpstoxError("could not get the margin from Upstox: %s" % e)
+
+
 # ---------------------------------------------------------------- instruments
 
 def parse_instruments(rows):

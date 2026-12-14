@@ -216,10 +216,17 @@ def scan_orb(data, symbols, day, cutoff, or_minutes, min_price=0.0):
         counts["scanned"] += 1
         h = orb_hit(bars, n_range)
         if h:
+            h["last"] = round(bars[-1]["c"], 2)
+            h["over_now"] = round((bars[-1]["c"] / h["or_high"] - 1) * 100, 2)
             hits.append(dict({"symbol": sym, "setups": ["orb"]}, **h))
     hits.sort(key=lambda x: (x["bar_start"], x["symbol"]))
     counts["hits"] = len(hits)
     return hits, counts
+
+
+def still_above(hits):
+    """Hits whose latest closed bar is still above the range high, the least stretched first."""
+    return sorted((h for h in hits if h["over_now"] > 0), key=lambda h: (h["over_now"], h["symbol"]))
 
 
 # ---------------------------------------------------------------- files and arguments
@@ -404,6 +411,8 @@ def cmd_orb(a):
         fetch = lambda key: upstox.history(key, "minutes", BAR_MIN, day, day)
     data, failed = fetch_all(symbols, fetch)
     hits, counts = scan_orb(data, symbols, day, cutoff, a.or_minutes, a.min_price)
+    if a.holding:
+        hits = still_above(hits)
     doc = {"created_by": "trader-scanner", "created_at": real.strftime("%Y-%m-%dT%H:%M:%S+05:30"), "mode": "orb",
            "as_of": "%s %s IST" % (day.isoformat(), cutoff.strftime("%H:%M")), "universe": len(symbols),
            "scanned": counts["scanned"], "failed": len(failed), "source": "upstox", "or_minutes": a.or_minutes,
@@ -412,8 +421,12 @@ def cmd_orb(a):
              % (nse.day_label(day), nse.clock_label(cutoff), a.or_minutes),
              "Fetched %d of %d charts; %d usable." % (counts["fetched"], len(symbols), counts["scanned"]),
              "%d charts closed above their opening-range high%s" % (len(hits), ":" if hits else ".")]
-    lines += ["  %8s  %-12s %14s  range %.2f to %.2f  %+.2f%% over" % (
-        h["at"], h["symbol"], money(h["price"]), h["or_low"], h["or_high"], h["pct_over"]) for h in hits[:a.show]]
+    if a.holding:
+        lines[-1] = "%d charts broke out and are still above their range, nearest to it first%s" % (
+            len(hits), ":" if hits else ".")
+    lines += ["  %8s  %-12s broke out %14s  now %14s  range %.2f to %.2f  %+.2f%% over now" % (
+        h["at"], h["symbol"], money(h["price"]), money(h["last"]), h["or_low"], h["or_high"], h["over_now"])
+        for h in hits[:a.show]]
     return emit(a, doc, counts, lines, hits)
 
 
@@ -447,6 +460,7 @@ def main(argv=None):
     common(p, 20.0)
     p.add_argument("--or-minutes", type=int, default=15)
     p.add_argument("--max-symbols", type=int, default=200, help="most traded first (200; 0 = all)")
+    p.add_argument("--holding", action="store_true", help="only breakouts still above the range on the latest bar")
     p.add_argument("--at", help="cut the clock at this India time, HH:MM")
     p.add_argument("--until", help="no new entries after HH:MM (default: config no_entries_after, 14:45)")
     p.add_argument("--config", default="trader/config.json")

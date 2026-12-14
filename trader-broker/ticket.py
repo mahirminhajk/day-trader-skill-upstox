@@ -43,6 +43,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "trader-common"))
+import account
 import chart as ch
 import upstox
 
@@ -424,7 +425,10 @@ def apply_fill(portfolio_path, cfg, symbol, side, qty, price, date):
     cost-basis lot per buy (oldest lots are relieved first on a sell)."""
     pf = read_json(portfolio_path, "portfolio", required=False)
     if pf is None:
-        budget = cfg.get("budget")
+        try:
+            budget = account.resolve(cfg)[0].get("budget")
+        except (upstox.UpstoxError, ValueError) as e:
+            raise TicketError(str(e))
         if not budget:
             raise TicketError("no %s yet and no budget in the config to start it from" % portfolio_path)
         pf = {"cash": float(budget), "positions": []}

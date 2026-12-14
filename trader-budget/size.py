@@ -61,7 +61,9 @@ import sys
 # v2 defaults: the contract's config.example.json. Missing keys fall back to these.
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "trader-common"))
 import chart as ch
+import account
 import charges
+import upstox
 import nse
 
 DEFAULTS = {
@@ -85,6 +87,7 @@ DEFAULTS = {
     "blocked": [],
     "allow_options": False,
     "allow_margin": False,
+    "max_leverage": 2,
     "allow_short": False,
 }
 EPS = 1e-9
@@ -281,7 +284,7 @@ def money(x):
 
 # ---------------------------------------------------------------- plan mode (the default)
 
-def size_trade(plan, cfg, budget=None, limit=None, price=None, cash=None, today=None, charge_fn=None):
+def size_trade(plan, cfg, budget=None, limit=None, price=None, cash=None, today=None, charge_fn=None, leverage=1.0):
     """Pure function: one plan + your rules -> the sizing (a dict). qty may be 0.
 
     limit  the limit price for a limit order (None = market)
@@ -342,6 +345,10 @@ def size_trade(plan, cfg, budget=None, limit=None, price=None, cash=None, today=
         cash_note = "cash %s in trader/portfolio.json minus the %s buffer" % (money(cash), money(cash_buffer))
     available = max(round(available, 2), 0.0)
 
+    # margin is opt-in; never more than max_leverage or what Upstox gives this share
+    lev = max(1.0, min(float(leverage or 1), float(c.get("max_leverage") or 1))) if c.get("allow_margin") else 1.0
+    times = " x %s margin" % _num(lev) if lev > 1 else ""
+
     limits = []
     max_loss = _f(c.get("max_loss_per_trade_inr"))
     if max_loss:
@@ -349,15 +356,16 @@ def size_trade(plan, cfg, budget=None, limit=None, price=None, cash=None, today=
                        "how": "%s max loss / %s risk a share" % (money(max_loss), _price(risk))})
     cap_pct = _f(c.get("max_position_pct"))
     if cap_pct:
-        cap = round(budget * cap_pct / 100.0, 2)
+        cap = round(budget * cap_pct / 100.0 * lev, 2)
         limits.append({"name": "position cap", "usd": cap, "per": ref, "shares": shares_for(cap, ref),
-                       "how": "%s%% of %s = %s / %s" % (_num(cap_pct), money(budget), money(cap), _price(ref))})
+                       "how": "%s%% of %s%s = %s / %s" % (_num(cap_pct), money(budget), times, money(cap), _price(ref))})
     max_order = _f(c.get("max_order_inr"))
     if max_order:
         limits.append({"name": "max order", "usd": max_order, "per": ref, "shares": shares_for(max_order, ref),
                        "how": "%s / %s" % (money(max_order), _price(ref))})
-    limits.append({"name": "cash", "usd": available, "per": ref, "shares": shares_for(available, ref),
-                   "how": "%s = %s / %s" % (cash_note, money(available), _price(ref))})
+    buying = round(available * lev, 2)
+    limits.append({"name": "cash", "usd": buying, "per": ref, "shares": shares_for(buying, ref),
+                   "how": "%s%s = %s / %s" % (cash_note, times, money(buying), _price(ref))})
 
     qty = max(0, min(l["shares"] for l in limits))
     bound = [l["name"] for l in limits if l["shares"] == qty]
@@ -404,7 +412,7 @@ def size_trade(plan, cfg, budget=None, limit=None, price=None, cash=None, today=
         "entry": ref, "entry_from": ref_from, "stop": stop, "target": target,
         "risk_per_share": risk, "reward_risk": round(reward_c / float(risk_c), 2),
         "stop_label": plan.get("stop_label", ""), "target_label": plan.get("target_label", ""),
-        "budget": budget, "cash_buffer_pct": buf_pct, "cash_buffer": cash_buffer, "cash_available": available,
+        "budget": budget, "cash_buffer_pct": buf_pct, "cash_buffer": cash_buffer, "cash_available": available, "leverage": lev,
         "max_loss_per_trade_inr": max_loss, "limits": limits, "qty": qty, "bound_by": bound[0],
         "cost": cost, "max_loss": loss, "charges": fees, "charges_note": fee_note, "flat_by": plan.get("flat_by") or c.get("flat_by"),
         "order_type": "limit" if limit is not None else "market", "refusal": refusal,
@@ -799,15 +807,31 @@ def run_plan(a, cfg):
                          % (sym, ppath, ("from " + to_ist(t).strftime("%Y-%m-%d %H:%M") + " India")
                             if t else "undated", FRESH_MINUTES))
     cash = None
-    if a.portfolio and os.path.exists(a.portfolio):
+    if not a.live_balance and a.portfolio and os.path.exists(a.portfolio):
         pf = read_json(a.portfolio, "portfolio")
         cash = _f(pf.get("cash")) if isinstance(pf, dict) else None
-    s = size_trade(plan, cfg, a.budget, limit, price, cash, today, None if a.no_charges else charges.round_trip)
+    leverage = 1.0
+    if cfg.get("allow_margin") and sym and not a.no_charges:
+        try:
+            per_share = _f(limit) or price or _f((plan or {}).get("entry"))
+            leverage = per_share / charges.margins([(sym, 1)])[0]
+        except (upstox.UpstoxError, ZeroDivisionError, TypeError) as e:
+            notes.append("Margin unknown (%s): sized without leverage." % e)
+    s = size_trade(plan, cfg, a.budget, limit, price, cash, today, None if a.no_charges else charges.round_trip,
+                   leverage)
     if s["charges"]:
         notes.append("Estimated charges for buying and selling at the stop: %s, included in the max loss."
                      % money(s["charges"]))
     elif s["charges_note"]:
         notes.append(s["charges_note"] + ".")
+    if s["qty"] > 0 and not a.no_charges:
+        try:
+            need = charges.margins([(s["symbol"], s["qty"])])[0]
+            notes.append("Intraday margin: Upstox would block %s for this %s position (%.1fx). %s" % (money(need), money(s["cost"]), s["cost"] / need,
+                                  "The size above may use up to %sx." % _num(s["leverage"]) if s["leverage"] > 1
+                                  else "The size above uses no leverage."))
+        except (upstox.UpstoxError, ZeroDivisionError) as e:
+            notes.append("Intraday margin unknown (%s)." % e)
     order = bracket_order(s)
     if order and a.write:
         src = "trader/plan.json (%s %s %s)" % (s["symbol"], s["setup"] or "plan", s["date"] or today)
@@ -870,7 +894,12 @@ def main(argv=None):
     g.add_argument("--cents", action="store_true", help="size to the cent instead of whole dollars")
     a = ap.parse_args(argv)
     try:
-        cfg = load_config(a.config)
+        try:
+            cfg, a.live_balance = account.resolve(load_config(a.config), a.budget)
+        except (upstox.UpstoxError, ValueError) as e:
+            raise SizeError(str(e))
+        if a.live_balance and not a.json:
+            print("Budget from your Upstox balance: %s." % money(cfg["budget"]))
         if a.weights or a.targets:
             return run_weights(a, cfg)
         if a.top or a.whole_shares or a.cents:

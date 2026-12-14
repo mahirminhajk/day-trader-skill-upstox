@@ -28,6 +28,8 @@ python3 "${CLAUDE_SKILL_DIR}/scan.py" daily                   # before the open 
 python3 "${CLAUDE_SKILL_DIR}/scan.py" daily --symbols RELIANCE,TCS,INFY
 python3 "${CLAUDE_SKILL_DIR}/scan.py" orb                     # after 9:35 AM IST
 python3 "${CLAUDE_SKILL_DIR}/scan.py" orb --at 10:15
+python3 "${CLAUDE_SKILL_DIR}/scan.py" orb --holding           # only those still above the range now
+python3 "${CLAUDE_SKILL_DIR}/rank.py"                        # after orb: order the list by fixed rules
 python3 "${CLAUDE_SKILL_DIR}/scan.py" orb --now "2026-12-11 10:15"   # replay a past session
 ```
 
@@ -79,6 +81,13 @@ ask the user to paste one into the chat.
 - Say "matched a rule", never "a buy" or "a good trade".
 - Never print a P&L, a return or a profit figure.
 - It never places, sizes or checks an order.
+
+## Ranking the list
+
+When the user asks which share to look at, run `scan.py orb`, then `rank.py`.
+Present its order with the rules it used. The first one is the top of a rule
+ranking, not a recommendation: say that, and that the rules are not proven.
+If nothing passes, say so and do not pick one anyway.
 
 ## Safety
 
