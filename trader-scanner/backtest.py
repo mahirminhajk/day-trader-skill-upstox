@@ -8,7 +8,8 @@ Each day scans the 200 shares with the highest turnover over the 20 sessions
 BEFORE that day, takes the top 3 by the current rules at 9:45, 10:15 and 11:00,
 and reads the exits from 5-minute bars. Same assumptions as journal.py: filled
 at the snapshot price, stop counted first when one bar touches both.
-Writes journal/backtest-DATE/ (report.md, backtest.json). Candles are cached.
+Every version in versions.py runs on the same candles. Writes
+journal/backtest-DATE-Nd/ (report.md, backtest.json). Candles are cached.
 """
 
 import argparse
@@ -19,15 +20,17 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "trader-common"))
 sys.path.insert(0, HERE)
-import charges
 import journal
 import nse
 import scan
 import upstox
+from versions import VERSIONS
 
 CACHE = "trader/cache/backtest"
 FIELDS = ("o", "h", "l", "c", "v")
 CHUNK = 28  # days of 5-minute candles Upstox gives in one call
+NIFTY = "NSE_INDEX|Nifty 50"
+SLIP = 0.05  # % worse than the chart price on a market fill
 
 
 def fetch(sym, key, unit, interval, start, end):
@@ -61,6 +64,13 @@ def by_day(series):
     return out
 
 
+def check_complete(failed, total):
+    """A test with many shares missing gives a wrong answer, so stop instead."""
+    if failed > total * 0.02:
+        raise ValueError("%d of %d downloads failed (network or request limit): run it again, "
+                         "saved candles are not fetched twice" % (failed, total))
+
+
 def most_traded(daily, day, top=200, window=20, min_price=20.0):
     """The shares with the highest turnover over the sessions before `day`."""
     scores = []
@@ -71,16 +81,95 @@ def most_traded(daily, day, top=200, window=20, min_price=20.0):
     return [sym for _, sym in sorted(scores)[:top]]
 
 
-def trade_day(data, day, cfg, hhmm, cost=charges.round_trip):
-    good, rows = journal.snapshot(data, day, hhmm, cfg.get("max_loss_per_trade_inr"))
+def estimate_charges(sym, qty, entry, exit_price):
+    """Intraday buy and sell charges by formula, so a long test needs no request per trade.
+    Within Rs 0.30 of Upstox on trades of about Rs 11,000; not checked on much bigger ones."""
+    buy, sell = qty * entry, qty * exit_price
+    brokerage = min(20.0, 0.0005 * buy) + min(20.0, 0.0005 * sell)
+    fees = 0.0000307 * (buy + sell)  # exchange and SEBI
+    return round(brokerage + fees + 0.18 * (brokerage + fees) + 0.00025 * sell + 0.00003 * buy + 2.6, 2)
+
+
+def change(series, hhmm):
+    """% move from the day's open to the last bar closed by hhmm, or None."""
+    cut = datetime.datetime.strptime(hhmm, "%H:%M")
+    last = (cut - datetime.timedelta(minutes=scan.BAR_MIN)).time()  # the latest bar start that has closed
+    closes = [c for t, c in zip(series["t"], series["c"]) if t.time() <= last]
+    return 100.0 * (closes[-1] / series["o"][0] - 1) if closes else None
+
+
+def allowed(good, data, nifty, hhmm, version):
+    """The passing shares this version's filters keep."""
+    if not (version["market"] or version["strength"]):
+        return good
+    index = change(nifty, hhmm) if nifty else None
+    if index is None or (version["market"] and index <= 0):
+        return []
+    if version["strength"]:
+        return [r for r in good if (change(data[r["symbol"]], hhmm) or 0) > index]
+    return good
+
+
+def slipped(r, qty):
+    """Rupees lost to slippage: the entry, and any exit that is not the target's limit order."""
+    exit_side = 0 if r["exit"] == "target" else r["exit_price"]
+    return qty * (r["entry"] + exit_side) * SLIP / 100.0
+
+
+def retests(data, day, max_loss, version):
+    """Rows for breakouts that came back to the range high and closed above it again, earliest first.
+
+    Each uses only bars closed by its own entry time. A close under the stop cancels the share;
+    so does failing v1's rules (day's average price, stop distance, risk) on the retest bar."""
+    cfg = version["retest"]
+    until = datetime.datetime.combine(day, datetime.datetime.strptime(cfg["until"], "%H:%M").time())
+    step = datetime.timedelta(minutes=scan.BAR_MIN)
+    found = []
+    for sym, series in data.items():
+        bars = scan.session_bars(series, day, until)
+        if len(bars) < 4 or [b["start"] for b in bars[:3]] != [scan.slot(day, k) for k in range(3)]:
+            continue  # no full opening range
+        hit = scan.orb_hit(bars, 3)
+        if not hit:
+            continue
+        hit["symbol"] = sym
+        level, stop = hit["or_high"], (hit["or_high"] + hit["or_low"]) / 2.0
+        broke = False
+        for t, low, close in zip(series["t"], series["l"], series["c"]):
+            if t + step > until:
+                break
+            if not broke:
+                broke = t.strftime("%H:%M") == hit["bar_start"]
+                continue
+            if close < stop:
+                break
+            if low <= level * (1 + cfg["touch_pct"] / 100.0) and close > level:
+                at = t + step
+                row = journal.features(hit, journal.rank.completed(series, at), max_loss, version["rules"])
+                if not row["fails"]:
+                    found.append(dict(row, at=at.strftime("%H:%M")))
+                    break
+    return sorted(found, key=lambda r: (r["at"], -r["volume_x"]))
+
+
+def trade_day(data, day, cfg, hhmm, cost=estimate_charges, version=VERSIONS[0], nifty=None):
+    max_loss = cfg.get("max_loss_per_trade_inr")
+    if "retest" in version:
+        good = rows = retests(data, day, max_loss, version)
+        # the market filter is judged at each share's own entry time
+        keep = [r for r in good if allowed([r], data, nifty, r["at"], version)]
+    else:
+        good, rows = journal.snapshot(data, day, hhmm, max_loss, version["rules"])
+        keep = [dict(r, at=hhmm) for r in allowed(good, data, nifty, hhmm, version)]
     picks = []
-    for row in good[:3]:
-        r = dict(row, **journal.outcome(row, journal.later(data[row["symbol"]], day, hhmm)))
+    for row in keep[:3]:
+        r = dict(row, **journal.outcome(row, journal.later(data[row["symbol"]], day, row["at"])))
         r["qty"] = journal.quantity(row, cfg)
-        r["net"] = 0.0
+        r["net"] = r["net_slip"] = 0.0
         if r["qty"]:
             r["net"] = round(r["qty"] * (r["exit_price"] - r["entry"])
                              - cost(r["symbol"], r["qty"], r["entry"], r["exit_price"]), 2)
+            r["net_slip"] = round(r["net"] - slipped(r, r["qty"]), 2)
         picks.append(r)
     return picks, good, rows
 
@@ -94,7 +183,10 @@ def stats(days):
         total += d
         peak = max(peak, total)
         drop = max(drop, peak - total)
-    return {"trades": len(picks), "wins": sum(1 for p in picks if p["net"] > 0),
+    half = len(days) // 2
+    return {"slip_net": round(sum(p.get("net_slip", p["net"]) for p in picks), 2),
+            "older": round(sum(daily[:half]), 2), "newer": round(sum(daily[half:]), 2),
+            "trades": len(picks), "wins": sum(1 for p in picks if p["net"] > 0),
             "targets": sum(1 for p in picks if p["exit"] == "target"),
             "stops": sum(1 for p in picks if p["exit"] == "stop"),
             "gross_r": round(sum(p["r"] for p in picks), 2), "net": round(total, 2),
@@ -104,26 +196,31 @@ def stats(days):
 
 def report(res):
     lines = ["# Backtest: %d sessions, %s to %s" % (res["sessions"], res["from"], res["to"]), "",
-             "Budget Rs %.0f, top 3 a day. Net is after charges." % res["budget"], "",
-             "| time | trades | winners | targets | stops | up days | down days | net Rs | worst day | biggest fall |",
-             "| - | - | - | - | - | - | - | - | - | - |"]
-    for hhmm, s in sorted(res["times"].items()):
-        lines.append("| %s | %d | %d | %d | %d | %d | %d | %.2f | %.2f | %.2f |" % (
-            hhmm, s["trades"], s["wins"], s["targets"], s["stops"], s["good_days"], s["bad_days"], s["net"],
-            s["worst_day"], s["drawdown"]))
-    lines += ["", "Rule comparison: total R over all three times, BEFORE charges.", "",
+             "Budget Rs %.0f, up to 3 shares a day. Net is after charges; the last column also takes %.2f%% "
+             "slippage on market fills. Charges are estimated by formula." % (res["budget"], SLIP), "",
+             "| version and time | trades | winners | up days | down days | older half | newer half | net Rs | "
+             "biggest fall | net with slippage |", "|" + " - |" * 10]
+    for name, s in res["times"].items():
+        lines.append("| %s | %d | %d | %d | %d | %.0f | %.0f | %.0f | %.0f | %.0f |" % (
+            name, s["trades"], s["wins"], s["good_days"], s["bad_days"], s["older"], s["newer"], s["net"],
+            s["drawdown"], s["slip_net"]))
+    lines += ["", "v1 is the current routine. v1+market trades only when the Nifty is above its open; v1+strength "
+              "only shares up more than the Nifty since the open; v2 does both.",
+              "v3 waits, until 13:00, for a breakout to come back to the range high and close above it; it takes "
+              "the first 3 of the day.", "",
+              "v1 rule comparison: total R over its three times, BEFORE charges.", "",
               "| rules | total R |", "| - | - |"]
     lines += ["| %s | %+.2f |" % kv for kv in sorted(res["rules"].items(), key=lambda kv: -kv[1])]
-    lines += ["", "Why shares that rose 2%+ after 10:15 were not picked:", ""]
+    lines += ["", "Why shares that rose 2%+ after 10:15 were not picked by v1:", ""]
     lines += ["- %s: %d" % kv for kv in sorted(res["missed_why"].items(), key=lambda kv: -kv[1])]
-    lines += ["", "## Day by day (net Rs)", "", "| date | " + " | ".join(sorted(res["times"])) + " | top 3 at 10:15 |",
-              "|" + " - |" * (len(res["times"]) + 2)]
+    lines += ["", "## Day by day (net Rs)", "", "| date | v1 10:15 | v3 | v3 picks |", "| - | - | - | - |"]
     for d in res["days"]:
-        lines.append("| %s | %s | %s |" % (d["date"], " | ".join(
-            "%.2f" % sum(p["net"] for p in d["picks"][t]) for t in sorted(res["times"])),
-            ", ".join(p["symbol"] for p in d["picks"].get("10:15", [])) or "none"))
-    lines += ["", "Estimates, not real fills: no slippage, no missed limit entries. The pool of 500 shares is taken "
-              "from today's list. Picking the best rule from this same data will look better than it trades.", ""]
+        v1, v3 = d["picks"]["v1 10:15"], d["picks"]["v3 retest"]
+        lines.append("| %s | %.2f | %.2f | %s |" % (d["date"], sum(p["net"] for p in v1),
+                                                    sum(p["net"] for p in v3),
+                                                    ", ".join(p["symbol"] for p in v3) or "no trade"))
+    lines += ["", "Estimates, not real fills. The pool of 500 shares is taken from today's list. A version that "
+              "wins here still has to win on sessions it was not designed on.", ""]
     return "\n".join(lines)
 
 
@@ -153,8 +250,7 @@ def main(argv=None):
                 if "token" in str(e):
                     raise
                 failed += 1
-        if not daily:
-            raise ValueError("no candles from Upstox")
+        check_complete(failed, len(symbols))
         calendar = sorted({d for days in daily.values() for d in days})[-a.days:]
         pools = {d: most_traded(daily, d) for d in calendar}
         wanted = sorted({s for pool in pools.values() for s in pool})
@@ -169,31 +265,28 @@ def main(argv=None):
                 failed += 1
             if n % 50 == 0:
                 print("  %d of %d" % (n, len(wanted)), flush=True)
-        costs = {}
-
-        def cost(sym, qty, entry, exit_price):
-            key = (sym, qty, entry, exit_price)
-            if key not in costs:
-                costs[key] = charges.round_trip(*key)
-            return costs[key]
-
+        check_complete(failed, len(symbols))
+        nifty = by_day(fetch("NIFTY", NIFTY, "minutes", scan.BAR_MIN, calendar[0], calendar[-1]))
         res = {"from": calendar[0].isoformat(), "to": calendar[-1].isoformat(), "sessions": len(calendar),
                "budget": float(cfg.get("budget") or 0), "rules": {}, "missed_why": {}, "days": [], "failed": failed}
         for day in calendar:
             data = {s: minute[s][day] for s in pools[day] if day in minute.get(s, {})}
             entry = {"date": day.isoformat(), "picks": {}}
-            for hhmm in journal.TIMES:
-                picks, good, rows = trade_day(data, day, cfg, hhmm, cost)
-                entry["picks"][hhmm] = picks
-                for c in journal.compare(data, day, hhmm, cfg.get("max_loss_per_trade_inr")):
-                    res["rules"][c["rules"]] = round(res["rules"].get(c["rules"], 0.0) + c["total_r"], 2)
-                if hhmm == journal.MAIN_TIME:
-                    for m in journal.missed(data, day, hhmm, good, rows, show=1000):
-                        for why in m["why"].split(", "):
-                            res["missed_why"][why] = res["missed_why"].get(why, 0) + 1
+            for version in VERSIONS:
+                for hhmm in version["times"]:
+                    picks, good, rows = trade_day(data, day, cfg, hhmm, version=version, nifty=nifty.get(day))
+                    entry["picks"]["%s %s" % (version["name"], hhmm)] = picks
+                    if version["name"] != "v1":
+                        continue
+                    for c in journal.compare(data, day, hhmm, cfg.get("max_loss_per_trade_inr")):
+                        res["rules"][c["rules"]] = round(res["rules"].get(c["rules"], 0.0) + c["total_r"], 2)
+                    if hhmm == journal.MAIN_TIME:
+                        for m in journal.missed(data, day, hhmm, good, rows, show=1000):
+                            for why in m["why"].split(", "):
+                                res["missed_why"][why] = res["missed_why"].get(why, 0) + 1
             res["days"].append(entry)
-        res["times"] = {t: stats([(d["date"], d["picks"][t]) for d in res["days"]]) for t in journal.TIMES}
-        folder = os.path.join(journal.ROOT, "backtest-%s" % nse.now().date().isoformat())
+        res["times"] = {t: stats([(d["date"], d["picks"][t]) for d in res["days"]]) for t in res["days"][0]["picks"]}
+        folder = os.path.join(journal.ROOT, "backtest-%s-%dd" % (nse.now().date().isoformat(), a.days))
         journal.write(os.path.join(folder, "backtest.json"), res)
         text = report(res)
         journal.write(os.path.join(folder, "report.md"), text)

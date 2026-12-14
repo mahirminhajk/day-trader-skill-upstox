@@ -98,7 +98,8 @@ nothing. Do not change a rule from a few days of results; say how many trades
 the figure comes from.
 
 `backtest.py --days 30` replays the same rules on past sessions and writes
-journal/backtest-DATE/report.md. Report net after charges, not only R, and say
+journal/backtest-DATE-Nd/report.md. It runs every version in `versions.py`
+on the same candles. Never edit a tested version; add a new one. Report net after charges, not only R, and say
 that past results do not show what comes next.
 
 ## Safety
